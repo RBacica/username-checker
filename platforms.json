@@ -31,7 +31,7 @@
     "available_markers": ["nobody on reddit goes by that name", "page not found"],
     "taken_markers": [],
     "default_taken_on_200": false,
-    "notes": "Often 403 to bots -> UNKNOWN; verify manually"
+    "notes": "about.json and profile page both 403-block bots (probed 2026-08-10); manual check required"
   },
   {
     "name": "YouTube",
@@ -60,19 +60,18 @@
   {
     "name": "BlueSky",
     "category": "social",
-    "url": "https://bsky.app/profile/{username}.bsky.social",
-    "taken_markers": [" on bluesky"],
-    "default_taken_on_200": false,
-    "notes": "Title '@x on Bluesky' = taken; shell otherwise. Handle API not usable"
+    "url": "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor={username}.bsky.social",
+    "available_status": [400],
+    "default_taken_on_200": true,
+    "notes": "Public getProfile API: 400 'Profile not found' = available, 200 = taken. Custom-domain handles not covered (checks the .bsky.social form). Verified live 2026-08-10."
   },
   {
     "name": "Mastodon",
     "category": "social",
-    "url": "https://mastodon.social/@{username}",
-    "available_markers": ["the page you are looking for isn't here", "no profiles found"],
-    "taken_markers": ["@mastodon.social"],
-    "default_taken_on_200": false,
-    "notes": "Instance-specific; mastodon.social is representative only"
+    "url": "https://mastodon.social/api/v1/accounts/lookup?acct={username}",
+    "available_status": [404],
+    "default_taken_on_200": true,
+    "notes": "API lookup: 404 = available, 200 = taken. No HTML parsing, no rate-limit wall. Verified live 2026-08-10."
   },
   {
     "name": "Pinterest",
@@ -109,9 +108,10 @@
     "name": "Telegram",
     "category": "community",
     "url": "https://t.me/{username}",
-    "taken_markers": ["tgme_page_title"],
+    "available_markers": ["telegram: contact @"],
+    "taken_markers": ["telegram: view @"],
     "default_taken_on_200": false,
-    "notes": "Title marker = taken; missing = UNKNOWN, confirm manually"
+    "notes": "Plain t.me title: 'View @u' = taken, 'Contact @u' = missing (probed live 2026-08-10). Private/reserved channels resolve as 'View' = TAKEN (name claimed, not publicly visible)."
   },
   {
     "name": "Discord",
@@ -126,16 +126,16 @@
     "available_markers": ["page not found", "sorry, the page you requested was not found"],
     "taken_markers": [],
     "default_taken_on_200": false,
-    "notes": "Login wall to bots -> UNKNOWN. NEVER assume available from 200"
+    "notes": "Login wall + SPA shell to bots -> UNKNOWN. No public API (signed-request API needs auth); manual check required. NEVER assume available from 200."
   },
   {
     "name": "Fansly",
     "category": "premium",
-    "url": "https://fansly.com/{username}",
-    "available_markers": ["page not found", "doesn't exist"],
-    "taken_markers": [],
-    "default_taken_on_200": false,
-    "notes": "Login wall to bots -> UNKNOWN. NEVER assume available from 200"
+    "method": "json",
+    "url": "https://apiv3.fansly.com/api/v1/account?usernames={username}",
+    "json_available": { "path": "response", "empty_array": true },
+    "json_taken": { "path": "response", "nonempty": true },
+    "notes": "API: response [] = available, populated = taken. Login-wall-free. Verified live 2026-08-10."
   },
   {
     "name": "LoyalFans",

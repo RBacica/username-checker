@@ -8,6 +8,21 @@ pub enum Method {
     #[default]
     Http,
     Rdap,
+    Json,
+}
+
+/// JSON-rule for `method: "json"` platforms: navigate `path` inside the
+/// response body and classify by emptiness/array-ness.
+#[derive(Debug, Clone, Deserialize)]
+pub struct JsonRule {
+    /// Dot-separated path into the parsed JSON, e.g. "response".
+    pub path: String,
+    /// Available when the value at `path` is an empty array.
+    #[serde(default)]
+    pub empty_array: bool,
+    /// Taken when the value at `path` is a non-empty array.
+    #[serde(default)]
+    pub nonempty: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -38,6 +53,11 @@ pub struct Platform {
     pub method: Method,
     #[serde(default)]
     pub tld: Option<String>,
+    /// JSON classification rules for `method: "json"` platforms.
+    #[serde(default)]
+    pub json_available: Option<JsonRule>,
+    #[serde(default)]
+    pub json_taken: Option<JsonRule>,
     #[serde(default)]
     pub notes: String,
 }
@@ -78,6 +98,14 @@ mod tests {
                 match p.method {
                     Method::Http => assert!(p.url.is_some(), "{} has no url", p.name),
                     Method::Rdap => assert!(p.tld.is_some(), "{} has no tld", p.name),
+                    Method::Json => {
+                        assert!(p.url.is_some(), "{} has no url", p.name);
+                        assert!(
+                            p.json_available.is_some() || p.json_taken.is_some(),
+                            "{}: json method needs json_available or json_taken",
+                            p.name
+                        );
+                    }
                 }
             }
         }

@@ -37,7 +37,7 @@ pub struct CheckResult {
 /// Build the URL to probe for a username on a platform.
 pub fn build_url(p: &Platform, username: &str) -> Option<String> {
     match p.method {
-        Method::Http => p.url.as_ref().map(|u| u.replace("{username}", username)),
+        Method::Http | Method::Json => p.url.as_ref().map(|u| u.replace("{username}", username)),
         Method::Rdap => p
             .tld
             .as_ref()
@@ -105,6 +105,66 @@ pub fn classify_http(status: u16, body: &str, p: &Platform) -> Status {
     }
 }
 
+/// Route classification by platform method.
+pub fn classify(status: u16, body: &str, p: &Platform) -> Status {
+    match p.method {
+        Method::Json => classify_json(status, body, p),
+        Method::Http | Method::Rdap => classify_http(status, body, p),
+    }
+}
+
+/// Navigate a dot-separated path inside a parsed JSON value.
+fn json_at<'a>(value: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+    let mut cur = value;
+    for seg in path.split('.') {
+        cur = match cur {
+            serde_json::Value::Object(map) => map.get(seg)?,
+            serde_json::Value::Array(arr) => arr.get(seg.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+/// Classify a JSON API response.
+///
+/// Non-2xx statuses delegate to the plain-HTTP rules (404/400 = available,
+/// 403/429 = unknown, 5xx = unknown). On 2xx, walk the configured JSON path:
+/// - `json_available` rule matching (e.g. empty array) -> Available
+/// - `json_taken` rule matching (e.g. non-empty array) -> Taken
+/// - otherwise / unparseable -> Unknown (never guess)
+pub fn classify_json(status: u16, body: &str, p: &Platform) -> Status {
+    if p.available_status.contains(&status) {
+        return Status::Available;
+    }
+    match status {
+        403 | 429 => Status::Unknown,
+        s if s >= 500 => Status::Unknown,
+        200 | 301 | 302 => {
+            let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
+            let Some(value) = parsed else {
+                return Status::Unknown;
+            };
+            if let Some(rule) = &p.json_available {
+                if let Some(v) = json_at(&value, &rule.path) {
+                    if rule.empty_array && v.as_array().is_some_and(|a| a.is_empty()) {
+                        return Status::Available;
+                    }
+                }
+            }
+            if let Some(rule) = &p.json_taken {
+                if let Some(v) = json_at(&value, &rule.path) {
+                    if rule.nonempty && v.as_array().is_some_and(|a| !a.is_empty()) {
+                        return Status::Taken;
+                    }
+                }
+            }
+            Status::Unknown
+        }
+        _ => Status::Unknown,
+    }
+}
+
 /// Probe one platform for one username and classify the result.
 pub fn check_platform(client: &Client, p: &Platform, username: &str) -> CheckResult {
     if !p.checkable {
@@ -140,7 +200,7 @@ pub fn check_platform(client: &Client, p: &Platform, username: &str) -> CheckRes
         Ok(resp) => {
             let status_code = resp.status().as_u16();
             let body = resp.text().unwrap_or_default();
-            let status = classify_http(status_code, &body, p);
+            let status = classify(status_code, &body, p);
             // One retry for transient Unknowns (redirect flakiness, 5xx).
             // Never retry 403/429 (bot-blocked / rate-limited — retrying hammers).
             let (status_code, _body, status) =
@@ -159,7 +219,7 @@ pub fn check_platform(client: &Client, p: &Platform, username: &str) -> CheckRes
                         Ok(r2) => {
                             let sc2 = r2.status().as_u16();
                             let b2 = r2.text().unwrap_or_default();
-                            let st2 = classify_http(sc2, &b2, p);
+                            let st2 = classify(sc2, &b2, p);
                             (sc2, b2, st2)
                         }
                         Err(_) => (status_code, body, status),
@@ -208,8 +268,26 @@ mod tests {
             checkable: true,
             method: Method::Http,
             tld: None,
+            json_available: None,
+            json_taken: None,
             notes: String::new(),
         }
+    }
+
+    fn json_platform() -> Platform {
+        let mut p = platform();
+        p.method = Method::Json;
+        p.json_available = Some(crate::config::JsonRule {
+            path: "response".into(),
+            empty_array: true,
+            nonempty: false,
+        });
+        p.json_taken = Some(crate::config::JsonRule {
+            path: "response".into(),
+            empty_array: false,
+            nonempty: true,
+        });
+        p
     }
 
     #[test]
@@ -324,5 +402,77 @@ mod tests {
         let result = check_platform(&client(), &p, "x");
         assert_eq!(result.status, Status::Skipped);
         assert_eq!(result.url, "");
+    }
+
+    #[test]
+    fn json_empty_array_is_available() {
+        // Fansly-style: 200 with {"response":[]}
+        assert_eq!(
+            classify_json(
+                200,
+                r#"{"success":true,"response":[]}"#,
+                &json_platform()
+            ),
+            Status::Available
+        );
+    }
+
+    #[test]
+    fn json_populated_array_is_taken() {
+        // Fansly-style: 200 with a populated response array
+        assert_eq!(
+            classify_json(
+                200,
+                r#"{"success":true,"response":[{"id":"1","username":"x"}]}"#,
+                &json_platform()
+            ),
+            Status::Taken
+        );
+    }
+
+    #[test]
+    fn json_malformed_body_is_unknown() {
+        assert_eq!(
+            classify_json(200, "<html>not json</html>", &json_platform()),
+            Status::Unknown
+        );
+    }
+
+    #[test]
+    fn json_missing_path_is_unknown() {
+        assert_eq!(
+            classify_json(200, r#"{"other":[]}"#, &json_platform()),
+            Status::Unknown
+        );
+    }
+
+    #[test]
+    fn json_404_is_available() {
+        // Mastodon-style: 404 {"error":"Record not found"} via available_status
+        assert_eq!(
+            classify_json(404, r#"{"error":"Record not found"}"#, &json_platform()),
+            Status::Available
+        );
+    }
+
+    #[test]
+    fn json_429_is_unknown() {
+        assert_eq!(classify_json(429, "{}", &json_platform()), Status::Unknown);
+    }
+
+    #[test]
+    fn json_route_dispatches_by_method() {
+        // Http platform: classify() uses body markers; Json platform: JSON rules
+        let mut http_p = platform();
+        http_p.available_markers = vec!["not found".into()];
+        http_p.default_taken_on_200 = false;
+        assert_eq!(
+            classify(200, "<html>not found</html>", &http_p),
+            Status::Available
+        );
+        assert_eq!(
+            classify(200, r#"{"success":true,"response":[]}"#, &json_platform()),
+            Status::Available
+        );
     }
 }
