@@ -221,5 +221,56 @@
     "method": "rdap",
     "tld": "xxx",
     "notes": "RDAP: 404 = available, 200 = registered"
+  },
+  {
+    "name": "DeviantArt",
+    "category": "fetish",
+    "url": "https://www.deviantart.com/{username}",
+    "default_taken_on_200": true,
+    "notes": "404 = available, 200 = taken"
+  },
+  {
+    "name": "Gumroad",
+    "category": "fetish",
+    "url": "https://gumroad.com/{username}",
+    "default_taken_on_200": true,
+    "notes": "404 = available, 200 = taken"
+  },
+  {
+    "name": "Clips4Sale",
+    "category": "fetish",
+    "url": "https://www.clips4sale.com/studio/{username}",
+    "available_markers": ["sorry"],
+    "default_taken_on_200": false,
+    "notes": "JS shell to bots -> UNKNOWN"
+  },
+  {
+    "name": "iWantClips",
+    "category": "fetish",
+    "url": "https://iwantclips.com/clips/{username}",
+    "available_markers": ["not found", "page not found"],
+    "default_taken_on_200": false,
+    "notes": "JS shell to bots -> UNKNOWN"
+  },
+  {
+    "name": "FanCentro",
+    "category": "fetish",
+    "url": "https://fancentro.com/{username}",
+    "default_taken_on_200": true,
+    "notes": "404 = available, 200 = taken"
+  },
+  {
+    "name": "AllThingsWorn",
+    "category": "fetish",
+    "url": "https://www.allthingsworn.com/seller/{username}",
+    "default_taken_on_200": true,
+    "notes": "404 = available, 200 = taken"
+  },
+  {
+    "name": "Streamate",
+    "category": "fetish",
+    "url": "https://streamate.com/{username}",
+    "default_taken_on_200": true,
+    "notes": "404 = available, 200 = taken"
   }
 ]
