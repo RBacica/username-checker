@@ -22,6 +22,7 @@ import random
 import re
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Word banks — organized by niche and vibe
@@ -379,10 +380,16 @@ def main():
 
     if args.check:
         import subprocess
-        binary = "target/release/username-checker"
+        import sys
+        # Windows ships username-checker.exe in the same folder as namegen.py;
+        # Linux/Unix uses the cargo release binary.
+        if sys.platform.startswith("win"):
+            binary = Path(__file__).parent / "username-checker.exe"
+        else:
+            binary = Path(__file__).parent / "target" / "release" / "username-checker"
         names = [c.name for c in candidates]
         print(f"\n--- Auto-checking {len(names)} candidates (domains) ---")
-        subprocess.run([binary, "--category", "domain", "--delay-ms", "200", *names])
+        subprocess.run([str(binary), "--category", "domain", "--delay-ms", "200", *names])
 
 
 if __name__ == "__main__":

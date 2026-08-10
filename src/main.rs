@@ -80,7 +80,25 @@ impl Colorizer {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let platforms = match config::load(&cli.config) {
+
+    // Resolve platforms.json: next to the executable first (portable zip),
+    // then CWD-relative (dev usage).
+    let config_path = if cli.config == "platforms.json" {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_default();
+        let next_to_exe = exe_dir.join("platforms.json");
+        if next_to_exe.exists() {
+            next_to_exe.to_string_lossy().into_owned()
+        } else {
+            cli.config.clone()
+        }
+    } else {
+        cli.config.clone()
+    };
+
+    let platforms = match config::load(&config_path) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: {e}");
