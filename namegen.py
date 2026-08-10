@@ -168,6 +168,8 @@ class NameCandidate:
     name: str
     pattern: str
     why: str
+    # Filled by --check: platform -> status dict
+    avail: dict = field(default_factory=dict)
 
 
 def sanitize(word: str) -> str:
@@ -272,6 +274,20 @@ def score(name: str) -> int:
     return s
 
 
+CORE_SOCIAL = ("TikTok", "Instagram", "X", "YouTube", "Twitch", "Threads",
+               "BlueSky", "Mastodon", "Pinterest", "Tumblr", "Telegram")
+
+
+def avail_count(c: NameCandidate) -> int:
+    """Number of platforms reporting AVAILABLE."""
+    return sum(1 for s in c.avail.values() if s == "AVAILABLE")
+
+
+def core_taken_count(c: NameCandidate) -> int:
+    """Number of core social/community platforms where the name is taken."""
+    return sum(1 for p, s in c.avail.items() if p in CORE_SOCIAL and s == "TAKEN")
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -345,6 +361,10 @@ def main():
     parser.add_argument("--all", action="store_true", help="use every niche and vibe")
     parser.add_argument("--check", action="store_true",
                         help="auto-run the username checker on top candidates")
+    parser.add_argument("--thorough", action="store_true",
+                        help="with --check: use two-tier (HTTP + Playwright) instead of fast Rust-only")
+    parser.add_argument("--verbose", action="store_true",
+                        help="with --check: print manual-check lists for all candidates")
     args = parser.parse_args()
 
     niches = [n.strip().lower() for n in args.niche.split(",") if n.strip()]
@@ -374,24 +394,70 @@ def main():
         print(f"{i:>3}  {c.name:<14} {c.pattern:<16} {c.why}")
 
     print("\nNext: check availability")
-    print("  ./target/release/username-checker <name>        # all platforms")
-    print("  ./target/release/username-checker <name> --category domain   # domains only")
+    print("  python3 namegen.py --niche femdom --vibe dark --check            # fast full sweep")
+    print("  python3 namegen.py --niche femdom --vibe dark --check --thorough # two-tier (Playwright)")
+    print("  ./target/release/username-checker <name> --category domain       # domains only")
     print("  python3 checker.py --tier both <name>           # thorough (Playwright)")
     print("\nRules: must be available on top-3 free platforms, domain available,")
     print("       say-it-out-loud test, no real-name link, not trademarked.")
 
     if args.check:
+        import json
         import subprocess
-        import sys
-        # Windows ships username-checker.exe in the same folder as namegen.py;
-        # Linux/Unix uses the cargo release binary.
+
+        # Windows ships username-checker.exe next to namegen.py; Linux uses
+        # the cargo release binary. Default: fast Rust-only sweep. Use the
+        # two-tier (Playwright) only with --thorough.
         if sys.platform.startswith("win"):
             binary = Path(__file__).parent / "username-checker.exe"
         else:
             binary = Path(__file__).parent / "target" / "release" / "username-checker"
+
         names = [c.name for c in candidates]
-        print(f"\n--- Auto-checking {len(names)} candidates (domains) ---")
-        subprocess.run([str(binary), "--category", "domain", "--delay-ms", "200", *names])
+        # Parallel 4: a sweep is the "in a hurry" case; delay-ms still applies
+        # between chunks so per-platform rate limits are respected-ish.
+        cmd = [str(binary), "--delay-ms", "200", "--parallel", "4", "--json", *names]
+        if args.thorough:
+            print("\n--- Auto-checking (two-tier: HTTP + Playwright) ---")
+            checker_py = Path(__file__).parent / "checker.py"
+            subprocess.run([sys.executable, str(checker_py), "--tier", "both",
+                            "--http-delay", "300", "--pw-delay", "3000",
+                            "--report", f"namegen-check-{names[0]}.csv", *names])
+            return
+        print(f"\n--- Auto-checking {len(names)} candidates (full sweep) ---")
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        if result.returncode == 0:
+            data = json.loads(result.stdout)
+            # data: [{"name": ..., "results": [{platform, status, ...}]}]
+            for entry in data:
+                c = next((c for c in candidates if c.name == entry["name"]), None)
+                if c:
+                    c.avail = {r["platform"]: r["status"] for r in entry.get("results", [])}
+        else:
+            print(f"  checker error: {result.stderr}")
+
+        print(f"\n  {'#':>3}  {'Name':<14} {'Avail':>6} {'Taken (core)':<28} Why")
+        print("  " + "-" * 72)
+        ranked = sorted(
+            candidates,
+            key=lambda c: (
+                avail_count(c),
+                -core_taken_count(c),
+                score(c.name),
+            ),
+            reverse=True,
+        )
+        for i, c in enumerate(ranked, 1):
+            taken_core = [p for p, s in c.avail.items()
+                          if s == "TAKEN" and p in ("TikTok", "Instagram", "X", "YouTube",
+                                                    "Twitch", "Threads", "BlueSky",
+                                                    "Mastodon", "Pinterest", "Tumblr",
+                                                    "Telegram")]
+            manual = [p for p, s in c.avail.items() if s in ("UNKNOWN", "SKIPPED")]
+            print(f"  {i:>3}  {c.name:<14} {avail_count(c):>4}/{len(c.avail):<3} "
+                  f"{', '.join(taken_core)[:28]:<28} {c.why}")
+            if manual and (i <= 5 or args.verbose):
+                print(f"         manual check: {', '.join(manual)}")
 
 
 if __name__ == "__main__":
