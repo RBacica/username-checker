@@ -1,0 +1,225 @@
+[
+  {
+    "name": "TikTok",
+    "category": "social",
+    "url": "https://www.tiktok.com/oembed?url=https://www.tiktok.com/@{username}",
+    "available_status": [400, 404],
+    "default_taken_on_200": true,
+    "notes": "oembed endpoint: 400 = missing, 200 = taken. Page itself is WAF-gated."
+  },
+  {
+    "name": "Instagram",
+    "category": "social",
+    "url": "https://i.instagram.com/api/v1/users/web_profile_info/?username={username}",
+    "headers": { "X-IG-App-ID": "936619743392459" },
+    "default_taken_on_200": true,
+    "notes": "Public profile API: 404 = missing, 200 = taken. Rate-limits aggressively."
+  },
+  {
+    "name": "X",
+    "category": "social",
+    "url": "https://x.com/{username}",
+    "available_markers": ["this account doesn't exist", "this account does not exist"],
+    "taken_markers": [],
+    "default_taken_on_200": false,
+    "notes": "Returns 200 for missing accounts; marker check required"
+  },
+  {
+    "name": "Reddit",
+    "category": "social",
+    "url": "https://www.reddit.com/user/{username}/",
+    "available_markers": ["nobody on reddit goes by that name", "page not found"],
+    "taken_markers": [],
+    "default_taken_on_200": false,
+    "notes": "Often 403 to bots -> UNKNOWN; verify manually"
+  },
+  {
+    "name": "YouTube",
+    "category": "social",
+    "url": "https://www.youtube.com/@{username}",
+    "default_taken_on_200": true,
+    "notes": "404 = missing, 200 = taken"
+  },
+  {
+    "name": "Twitch",
+    "category": "social",
+    "url": "https://www.twitch.tv/{username}",
+    "taken_markers": [" - twitch"],
+    "default_taken_on_200": false,
+    "notes": "Page title 'X - Twitch' = taken; generic shell otherwise"
+  },
+  {
+    "name": "Threads",
+    "category": "social",
+    "url": "https://www.threads.net/@{username}",
+    "available_markers": ["page not found", "this page doesn't exist"],
+    "taken_markers": [],
+    "default_taken_on_200": false,
+    "notes": "JS shell; often UNKNOWN. Verify manually"
+  },
+  {
+    "name": "BlueSky",
+    "category": "social",
+    "url": "https://bsky.app/profile/{username}.bsky.social",
+    "taken_markers": [" on bluesky"],
+    "default_taken_on_200": false,
+    "notes": "Title '@x on Bluesky' = taken; shell otherwise. Handle API not usable"
+  },
+  {
+    "name": "Mastodon",
+    "category": "social",
+    "url": "https://mastodon.social/@{username}",
+    "available_markers": ["the page you are looking for isn't here", "no profiles found"],
+    "taken_markers": ["@mastodon.social"],
+    "default_taken_on_200": false,
+    "notes": "Instance-specific; mastodon.social is representative only"
+  },
+  {
+    "name": "Pinterest",
+    "category": "social",
+    "url": "https://www.pinterest.com/{username}/",
+    "taken_markers": ["profile | pinterest"],
+    "default_taken_on_200": false,
+    "notes": "Title 'X - Profile | Pinterest' = taken; shell otherwise"
+  },
+  {
+    "name": "Tumblr",
+    "category": "social",
+    "url": "https://{username}.tumblr.com/",
+    "available_markers": ["there's nothing here", "page not found"],
+    "default_taken_on_200": true,
+    "notes": "404 or marker = available"
+  },
+  {
+    "name": "Snapchat",
+    "category": "social",
+    "checkable": false,
+    "notes": "add-URL returns 404 for existing users too; unreliable -> manual check"
+  },
+  {
+    "name": "Facebook",
+    "category": "social",
+    "url": "https://www.facebook.com/{username}",
+    "available_markers": ["this content isn't available right now", "the link you followed may be broken"],
+    "taken_markers": [],
+    "default_taken_on_200": false,
+    "notes": "Login wall; unreliable. UNKNOWN is normal"
+  },
+  {
+    "name": "Telegram",
+    "category": "community",
+    "url": "https://t.me/{username}",
+    "taken_markers": ["tgme_page_title"],
+    "default_taken_on_200": false,
+    "notes": "Title marker = taken; missing = UNKNOWN, confirm manually"
+  },
+  {
+    "name": "Discord",
+    "category": "community",
+    "checkable": false,
+    "notes": "No public username URL; manual check required"
+  },
+  {
+    "name": "OnlyFans",
+    "category": "premium",
+    "url": "https://onlyfans.com/{username}",
+    "available_markers": ["page not found", "sorry, the page you requested was not found"],
+    "taken_markers": [],
+    "default_taken_on_200": false,
+    "notes": "Login wall to bots -> UNKNOWN. NEVER assume available from 200"
+  },
+  {
+    "name": "Fansly",
+    "category": "premium",
+    "url": "https://fansly.com/{username}",
+    "available_markers": ["page not found", "doesn't exist"],
+    "taken_markers": [],
+    "default_taken_on_200": false,
+    "notes": "Login wall to bots -> UNKNOWN. NEVER assume available from 200"
+  },
+  {
+    "name": "LoyalFans",
+    "category": "premium",
+    "url": "https://loyalfans.com/{username}",
+    "available_markers": ["page not found"],
+    "taken_markers": [],
+    "default_taken_on_200": false,
+    "notes": "JS shell to bots -> UNKNOWN. Verify manually"
+  },
+  {
+    "name": "JustFor.Fans",
+    "category": "premium",
+    "url": "https://justfor.fans/{username}",
+    "available_markers": ["page not found", "does not exist"],
+    "taken_markers": [],
+    "default_taken_on_200": false,
+    "notes": "JS shell to bots -> UNKNOWN. Verify manually"
+  },
+  {
+    "name": "ManyVids",
+    "category": "premium",
+    "checkable": false,
+    "notes": "Profile URLs are numeric-ID based; manual check required"
+  },
+  {
+    "name": "Fanvue",
+    "category": "premium",
+    "url": "https://fanvue.com/{username}",
+    "default_taken_on_200": true,
+    "notes": "404 = missing, 200 = taken"
+  },
+  {
+    "name": "SubscribeStar",
+    "category": "premium",
+    "url": "https://www.subscribestar.com/{username}",
+    "default_taken_on_200": true,
+    "notes": "404 = missing, 200 = taken"
+  },
+  {
+    "name": "Patreon",
+    "category": "premium",
+    "url": "https://www.patreon.com/{username}",
+    "default_taken_on_200": true,
+    "notes": "404 = missing, 200 = taken"
+  },
+  {
+    "name": "Slushy",
+    "category": "premium",
+    "checkable": false,
+    "notes": "New platform; no stable public URL pattern yet"
+  },
+  {
+    "name": "Stepfy",
+    "category": "premium",
+    "checkable": false,
+    "notes": "New platform; no stable public URL pattern yet"
+  },
+  {
+    "name": ".com",
+    "category": "domain",
+    "method": "rdap",
+    "tld": "com",
+    "notes": "RDAP: 404 = available, 200 = registered"
+  },
+  {
+    "name": ".net",
+    "category": "domain",
+    "method": "rdap",
+    "tld": "net",
+    "notes": "RDAP: 404 = available, 200 = registered"
+  },
+  {
+    "name": ".live",
+    "category": "domain",
+    "method": "rdap",
+    "tld": "live",
+    "notes": "RDAP: 404 = available, 200 = registered"
+  },
+  {
+    "name": ".xxx",
+    "category": "domain",
+    "method": "rdap",
+    "tld": "xxx",
+    "notes": "RDAP: 404 = available, 200 = registered"
+  }
+]
