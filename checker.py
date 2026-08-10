@@ -2,36 +2,70 @@
 """
 Integrated username availability checker — two-tier system.
 
-Tier 1: Fast HTTP checks (all platforms, sub-second per platform)
+Tier 1: Fast HTTP checks (Rust binary, all platforms, sub-second per platform)
 Tier 2: Playwright JS-rendered checks (for previously-UNKNOWN platforms only)
+
+Both tiers read platforms.json (single source of truth). Playwright only
+runs platforms with a verified "pw" block.
 
 Usage:
     # Check one username across all platforms
     ./checker.py sweetbabe
-    
+
     # Check multiple usernames, showing only social platforms
     ./checker.py sweetbabe sweetbabe2 --category social
-    
+
     # Check one name, JSON output for scripts
     ./checker.py --json sweetbabe
-    
+
     # Manual check for a specific platform
     ./checker.py --manual-only OnlyFans sweetbabe
 
-Requirements for Tier 2 (Playwright):
-    pip install playwright
-    python -m playwright install chromium
+    # Print the manual-checklist (UNKNOWN + SKIPPED) after the run
+    ./checker.py --manual-list sweetbabe
 
 Default delay: 3 seconds between HTTP checks, 5 seconds between Playwright checks.
 """
 
-import asyncio
 import argparse
+import asyncio
 import json
 import subprocess
 import sys
 import os
+import csv
 from pathlib import Path
+
+DECISIVE = {"AVAILABLE", "TAKEN"}
+
+
+def load_pw_platforms() -> list[dict]:
+    """Load platforms with a Playwright-verified 'pw' block from platforms.json."""
+    here = Path(__file__).resolve().parent
+    candidates = [here / "platforms.json", Path.cwd() / "platforms.json"]
+    for path in candidates:
+        if path.exists():
+            data = json.loads(path.read_text())
+            out = []
+            for p in data:
+                pw = p.get("pw")
+                if not pw:
+                    continue
+                out.append(dict(
+                    name=p["name"],
+                    category=p.get("category", ""),
+                    url=pw.get("url_override", p.get("url", "")),
+                    markers_taken=pw.get("markers_taken", []),
+                    markers_available=pw.get("markers_available", []),
+                    title_taken=pw.get("title_taken", []),
+                    title_available=pw.get("title_available", []),
+                    empty_title_available=pw.get("empty_title_available", False),
+                    notes=p.get("notes", ""),
+                ))
+            if out:
+                return out
+    raise SystemExit("error: platforms.json not found next to checker.py or in CWD")
+
 
 # ─── Tier 1: HTTP checker ───────────────────────────────────────────────────
 
@@ -41,17 +75,17 @@ def run_http_checker(name: str, category: str | None = None, delay: int = 3000) 
     if not binary.exists():
         print("error: Rust binary not found at", binary)
         sys.exit(1)
-    
+
     cmd = [str(binary), "--delay-ms", str(delay), "--json"]
     if category:
         cmd.extend(["--category", category])
     cmd.append(name)
-    
+
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
         print(f"HTTP checker error: {result.stderr}")
         return []
-    
+
     data = json.loads(result.stdout)
     if not data:
         return []
@@ -60,178 +94,90 @@ def run_http_checker(name: str, category: str | None = None, delay: int = 3000) 
 
 # ─── Tier 2: Playwright checker ─────────────────────────────────────────────
 
-def get_pw_platforms() -> list[dict]:
-    """Platform definitions for Playwright (JS-rendered checks)."""
-    return [
-        # Social (JS-shell sites)
-        dict(name="Instagram", url="https://www.instagram.com/{u}/", cat="social",
-             markers_taken=["followers", "following", "posts"],
-             markers_available=["sorry, this page isn't available", "page not found"]),
-        dict(name="TikTok", url="https://www.tiktok.com/@{u}", cat="social",
-             markers_taken=["@{u}"],
-             markers_available=["couldn't find this account"]),
-        dict(name="X", url="https://x.com/{u}", cat="social",
-             markers_taken=["X"],
-             markers_available=["this account doesn't exist"]),
-        dict(name="Reddit", url="https://www.reddit.com/user/{u}/", cat="social",
-             markers_taken=["user"],
-             markers_available=["nobody on reddit goes by that name"]),
-        dict(name="Twitch", url="https://www.twitch.tv/{u}", cat="social",
-             markers_taken=["twitch.tv"],
-             markers_available=["not found", "channel is unavailable"]),
-        dict(name="Threads", url="https://www.threads.net/@{u}", cat="social",
-             markers_taken=["threads.net"],
-             markers_available=["this content isn't available", "this page doesn't exist"]),
-        dict(name="Pinterest", url="https://www.pinterest.com/{u}/", cat="social",
-             markers_taken=["pinterest.com"],
-             markers_available=["page not found"]),
-        dict(name="BlueSky", url="https://bsky.app/profile/{u}.bsky.social", cat="social",
-             markers_taken=["bluesky"],
-             markers_available=["profile not found", "does not exist"]),
-        dict(name="Mastodon", url="https://mastodon.social/@{u}", cat="social",
-             markers_taken=["mastodon.social"],
-             markers_available=["page you are looking for isn't here"]),
-        dict(name="Tumblr", url="https://{u}.tumblr.com/", cat="social",
-             markers_taken=["tumblr.com"],
-             markers_available=["there's nothing here"]),
-        dict(name="YouTube", url="https://www.youtube.com/@{u}", cat="social",
-             markers_taken=["youtube.com"],
-             markers_available=["this channel does not exist"]),
-        dict(name="Snapchat", url="https://www.snapchat.com/add/{u}", cat="social",
-             markers_taken=["snapchat.com"],
-             markers_available=["page not found"]),
-        dict(name="Facebook", url="https://www.facebook.com/{u}", cat="social",
-             markers_taken=["facebook.com"],
-             markers_available=["this content isn't available"]),
-        
-        # Premium (auth-walled)
-        dict(name="OnlyFans", url="https://onlyfans.com/{u}", cat="premium",
-             markers_taken=["@{u}"],
-             markers_available=["page not found", "sorry, the page you requested was not found"]),
-        dict(name="Fansly", url="https://fansly.com/{u}", cat="premium",
-             markers_taken=["followers", "Posts"],
-             markers_available=["does not exist"]),
-        dict(name="LoyalFans", url="https://loyalfans.com/{u}", cat="premium",
-             markers_taken=["loyalfans.com"],
-             markers_available=["page not found"]),
-        dict(name="JustFor.Fans", url="https://justfor.fans/{u}", cat="premium",
-             markers_taken=["justfor.fans"],
-             markers_available=["page not found"]),
-        dict(name="Fanvue", url="https://fanvue.com/{u}", cat="premium",
-             markers_taken=["fanvue.com"],
-             markers_available=["page not found"]),
-        dict(name="SubscribeStar", url="https://www.subscribestar.com/{u}", cat="premium",
-             markers_taken=["subscribestar.com"],
-             markers_available=["page not found"]),
-        dict(name="Patreon", url="https://www.patreon.com/{u}", cat="premium",
-             markers_taken=["patreon.com"],
-             markers_available=["page not found"]),
-        
-        # Fetish / non-nude dedicated
-        dict(name="DeviantArt", url="https://www.deviantart.com/{u}", cat="fetish",
-             markers_taken=["deviantart.com"],
-             markers_available=["not found", "404"]),
-        dict(name="Gumroad", url="https://gumroad.com/{u}", cat="fetish",
-             markers_taken=["gumroad.com"],
-             markers_available=["page not found"]),
-        dict(name="Clips4Sale", url="https://www.clips4sale.com/studio/{u}", cat="fetish",
-             markers_taken=["clips4sale.com"],
-             markers_available=["sorry"]),
-        dict(name="iWantClips", url="https://iwantclips.com/clips/{u}", cat="fetish",
-             markers_taken=["iwantclips.com"],
-             markers_available=["not found", "page not found"]),
-        dict(name="FanCentro", url="https://fancentro.com/{u}", cat="fetish",
-             markers_taken=["fancentro.com"],
-             markers_available=["page not found"]),
-        dict(name="AllThingsWorn", url="https://www.allthingsworn.com/seller/{u}", cat="fetish",
-             markers_taken=["allthingsworn.com"],
-             markers_available=["page not found"]),
-        dict(name="Streamate", url="https://streamate.com/{u}", cat="fetish",
-             markers_taken=["streamate.com"],
-             markers_available=["page not found"]),
-        dict(name="FetLife", url="https://fetlife.com/users/{u}", cat="fetish",
-             markers_taken=["members", "photos"],
-             markers_available=["not found", "does not exist"],
-             notes="Cloudflare-protected; check with caution"),
-    ]
-
-
 async def check_pw_one(platform: dict, username: str, timeout_ms: int = 12000) -> dict:
-    """Check one platform using Playwright."""
-    url = platform["url"].replace("{u}", username)
+    """Check one platform using Playwright (markers read from platforms.json)."""
+    url = platform["url"].replace("{username}", username)
     try:
         from playwright.async_api import async_playwright
-        
-        pw_path = "/home/russell/.cache/ms-playwright/chromium-1223/chrome-linux64/chrome"
+        import glob
+
+        pw_path = os.environ.get("CHROMIUM_PATH")
+        if not pw_path or not Path(pw_path).exists():
+            hits = sorted(glob.glob(
+                os.path.expanduser("~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome")
+            ))
+            pw_path = hits[-1] if hits else None
+        if not pw_path:
+            return {
+                "platform": platform["name"], "category": platform["category"],
+                "status": "UNKNOWN", "http_status": None,
+                "title": "no cached chromium; run `python -m playwright install chromium`",
+                "note": platform.get("notes", ""), "tier": "playwright",
+            }
+
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(
-                headless=True, executable_path=pw_path
-            )
+            browser = await pw.chromium.launch(headless=True, executable_path=pw_path)
             ctx = await browser.new_context(
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
             )
             page = await ctx.new_page()
-            
+
             try:
                 resp = await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
                 http_status = resp.status if resp else 0
                 title = await page.title()
-                await page.wait_for_timeout(2000)
-                body_text = await page.evaluate("() => document.body ? document.body.innerText.slice(0, 5000) : ''")
-                
-                taken_markers = platform.get("markers_taken", [])
-                avail_markers = platform.get("markers_available", [])
+                await page.wait_for_timeout(2500)
+                body_text = await page.evaluate(
+                    "() => document.body ? document.body.innerText.slice(0, 5000) : ''"
+                )
+
                 body_lower = body_text.lower()
                 title_lower = title.lower()
-                
-                # Check body first (most reliable for JS-rendered pages)
-                if any(m.lower() in body_lower for m in avail_markers):
+                taken = platform.get("markers_taken", [])
+                avail = platform.get("markers_available", [])
+                title_taken = platform.get("title_taken", [])
+                title_avail = platform.get("title_available", [])
+
+                if any(m.lower() in body_lower for m in avail):
                     status = "AVAILABLE"
-                elif any(m.lower() in body_lower for m in taken_markers):
+                elif any(m.lower() in body_lower for m in taken):
                     status = "TAKEN"
-                elif any(m.lower() in title_lower for m in avail_markers):
+                elif any(m.lower() in title_lower for m in title_avail):
                     status = "AVAILABLE"
-                elif any(m.lower() in title_lower for m in taken_markers):
+                elif any(m.lower() in title_lower for m in title_taken):
                     status = "TAKEN"
+                elif platform.get("empty_title_available") and not title.strip():
+                    status = "AVAILABLE"
                 elif http_status == 404:
                     status = "AVAILABLE"
                 else:
                     status = "UNKNOWN"
-                
+
                 await browser.close()
                 return {
-                    "platform": platform["name"],
-                    "category": platform["cat"],
-                    "status": status,
-                    "http_status": http_status,
-                    "title": title[:100],
-                    "note": platform.get("notes", ""),
+                    "platform": platform["name"], "category": platform["category"],
+                    "status": status, "http_status": http_status,
+                    "title": title[:100], "note": platform.get("notes", ""),
                     "tier": "playwright",
                 }
-                
+
             except Exception as e:
                 try:
                     await browser.close()
                 except Exception:
                     pass
                 return {
-                    "platform": platform["name"],
-                    "category": platform["cat"],
-                    "status": "UNKNOWN",
-                    "http_status": None,
-                    "title": f"ERROR: {e}",
-                    "note": "",
+                    "platform": platform["name"], "category": platform["category"],
+                    "status": "UNKNOWN", "http_status": None,
+                    "title": f"ERROR: {e}", "note": platform.get("notes", ""),
                     "tier": "playwright",
                 }
-    
+
     except ImportError:
         return {
-            "platform": platform["name"],
-            "category": platform["cat"],
-            "status": "UNKNOWN",
-            "http_status": None,
-            "title": "playwright not installed",
-            "note": "",
+            "platform": platform["name"], "category": platform["category"],
+            "status": "UNKNOWN", "http_status": None,
+            "title": "playwright not installed", "note": "",
             "tier": "playwright",
         }
 
@@ -242,7 +188,7 @@ async def check_many_pw(usernames: list[str], platforms: list[dict], delay_ms: i
     for uname in usernames:
         results = []
         for p in platforms:
-            r = await check_pw_one(p, uname, delay_ms)
+            r = await check_pw_one(p, uname)
             results.append(r)
             if delay_ms > 0:
                 await asyncio.sleep(delay_ms / 1000.0)
@@ -252,144 +198,126 @@ async def check_many_pw(usernames: list[str], platforms: list[dict], delay_ms: i
 
 # ─── Integration logic ──────────────────────────────────────────────────────
 
-def integrate_results(http_results: list[dict], pw_results: dict, 
-                      pw_platform_names: set, all_names: list[str]) -> dict:
+def merge_http_pw(http_results: list[dict], pw_results: dict, name: str) -> list[dict]:
+    """Merge HTTP + Playwright results.
+
+    Only a DECISIVE Playwright verdict (AVAILABLE/TAKEN) replaces the HTTP
+    result. If Playwright returns UNKNOWN (timeout, CAPTCHA, error), the HTTP
+    verdict is kept — a PW failure must never downgrade a solid HTTP result.
     """
-    Merge HTTP and Playwright results.
-    - HTTP results stay as-is (fast tier)
-    - Playwright results replace UNKNOWN ones from HTTP tier
-    """
-    integrated = {}
-    
-    for uname in all_names:
-        # Start with HTTP results for this username
-        uname_http = [r for r in http_results if False]  # placeholder
-        uname_http_results = [r for r in http_results if False]  # won't work, need better matching
-        
-        # Better approach: HTTP results are per-platform, not per-username
-        # Build a lookup from HTTP results
-        break
-    
-    # Let me fix this logic
-    return integrated
+    merged = list(http_results)
+    pw_by_platform = {r["platform"]: r for r in pw_results.get(name, [])}
+    for i, http_r in enumerate(merged):
+        pw_r = pw_by_platform.get(http_r["platform"])
+        if pw_r and pw_r["status"] in DECISIVE:
+            merged[i] = pw_r
+    return merged
+
+
+def manual_checklist(results: list[dict]) -> list[dict]:
+    """Platforms needing human eyes: UNKNOWN (ambiguous) + SKIPPED (no pattern)."""
+    return [r for r in results if r.get("status") in ("UNKNOWN", "SKIPPED")]
+
+
+def save_report(filepath: str, all_results: dict[str, list[dict]]):
+    """Save full results to CSV (and a sidecar JSON)."""
+    path = Path(filepath)
+    if path.suffix.lower() == ".csv":
+        with open(path, "w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["username", "platform", "category", "status",
+                             "http_status", "url", "note", "tier"])
+            for name, results in all_results.items():
+                for r in results:
+                    writer.writerow([name, r.get("platform", ""), r.get("category", ""),
+                                     r.get("status", ""), r.get("http_status", ""),
+                                     r.get("url", ""), r.get("note", ""),
+                                     r.get("tier", "http")])
+        json_path = path.with_suffix(".json")
+        json_path.write_text(json.dumps(all_results, indent=2))
+        print(f"\n  Report saved to: {path} (+ {json_path.name})")
+    else:
+        path.write_text(json.dumps(all_results, indent=2))
+        print(f"\n  Report saved to: {path}")
 
 
 def main():
     parser = argparse.ArgumentParser(
         description="Integrated username checker: HTTP (fast) + Playwright (thorough)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
-Examples:
+        epilog="""Examples:
   %(prog)s sweetbabe                          # Check one name across all platforms
   %(prog)s sweetbabe sweetbabe2               # Check multiple names
   %(prog)s --category social sweetbabe        # Only social platforms
   %(prog)s --tier http sweetbabe              # HTTP tier only (fast)
   %(prog)s --tier playwright sweetbabe        # Playwright tier only (slow, thorough)
   %(prog)s --manual-only OnlyFans sweetbabe   # Skip automated checks for specific platforms
-
-Requirements for Playwright tier:
-  pip install playwright
-  python -m playwright install chromium
+  %(prog)s --manual-list sweetbabe            # Also print UNKNOWN/SKIPPED checklist
 """
     )
     parser.add_argument("usernames", nargs="+", help="Candidate usernames to check")
-    parser.add_argument("--category", default=None, 
+    parser.add_argument("--category", default=None,
                         help="Filter by category: social, premium, fetish (or comma-separated)")
     parser.add_argument("--tier", default="both", choices=["http", "playwright", "both"],
                         help="Which tier to use: http (fast), playwright (thorough), or both (default)")
-    parser.add_argument("--manual-only", default="", help="Comma-separated platforms to skip (e.g. OnlyFans,FetLife)")
-    parser.add_argument("--http-delay", type=int, default=3000, help="Delay between HTTP checks in ms (default: 3000)")
-    parser.add_argument("--pw-delay", type=int, default=5000, help="Delay between Playwright checks in ms (default: 5000)")
+    parser.add_argument("--manual-only", default="",
+                        help="Comma-separated platforms to skip (e.g. OnlyFans,FetLife)")
+    parser.add_argument("--http-delay", type=int, default=3000,
+                        help="Delay between HTTP checks in ms (default: 3000)")
+    parser.add_argument("--pw-delay", type=int, default=5000,
+                        help="Delay between Playwright checks in ms (default: 5000)")
     parser.add_argument("--json", action="store_true", help="JSON output instead of table")
+    parser.add_argument("--manual-list", action="store_true",
+                        help="Print UNKNOWN/SKIPPED checklist for manual verification")
     parser.add_argument("--report", help="Save report to file (CSV or JSON)")
-    
+
     args = parser.parse_args()
-    
-    # Filter by manual-only
+
     manual_only = set(args.manual_only.split(",")) if args.manual_only else set()
-    
-    # Determine which platforms to check
-    pw_platforms = get_pw_platforms()
-    
-    if args.tier == "http":
-        # Only HTTP tier
-        print("="*60)
-        print("  Username Checker — HTTP Tier (Fast)")
-        print("="*60)
-        for name in args.usernames:
-            print(f"\nChecking: {name}")
-            print("-"*40)
-            results = run_http_checker(name, args.category, args.http_delay)
+    pw_platforms = load_pw_platforms()
+    category_filter = args.category
+
+    all_final: dict[str, list[dict]] = {}
+
+    for name in args.usernames:
+        if args.tier in ("http", "both"):
+            results = run_http_checker(name, category_filter, args.http_delay)
+        else:
+            results = []
+
+        if args.tier == "both":
+            unknowns = [r for r in results
+                        if r.get("status") == "UNKNOWN"
+                        and r.get("platform") not in manual_only]
+            unknown_names = {r["platform"] for r in unknowns}
+            targets = [p for p in pw_platforms if p["name"] in unknown_names]
+
+            # Playwright-only platforms (no HTTP URL) that aren't manual-only
+            if not category_filter or category_filter in ("fetish",):
+                http_names = {r.get("platform") for r in results}
+                targets += [p for p in pw_platforms
+                            if p["name"] not in http_names
+                            and p["name"] not in manual_only]
+
+            if targets:
+                pw_results = asyncio.run(check_many_pw([name], targets, args.pw_delay))
+                before = len([r for r in results if r.get("status") == "UNKNOWN"])
+                results = merge_http_pw(results, pw_results, name)
+                after = len([r for r in results if r.get("status") == "UNKNOWN"])
+                print(f"  → Playwright resolved {before - after}/{len(targets)} UNKNOWNs on {name}")
+
+        if args.json:
+            all_final[name] = results
+        else:
             print_table(name, results)
-        
-    elif args.tier == "playwright":
-        # Only Playwright tier
-        print("="*60)
-        print("  Username Checker — Playwright Tier (Thorough)")
-        print("="*60)
-        for name in args.usernames:
-            print(f"\nChecking: {name}")
-            print("-"*40)
-            pw_results = asyncio.run(check_many_pw([name], pw_platforms, args.pw_delay))
-            if name in pw_results:
-                print_table(name, pw_results[name])
-        
-    else:
-        # Both tiers
-        print("="*60)
-        print("  Username Checker — Integrated (HTTP + Playwright)")
-        print("="*60)
-        print("\n  Step 1: Running fast HTTP checks...")
-        print("  " + "-"*55)
-        
-        for name in args.usernames:
-            print(f"\n  → Checking: {name}")
-            results = run_http_checker(name, args.category, args.http_delay)
-            
-            # Find UNKNOWN results to check with Playwright
-            unknowns = [r for r in results if r.get("status") == "UNKNOWN" 
-                       and r.get("platform") not in manual_only]
-                
-            # Also check fetish platforms that HTTP couldn't fully verify
-            if args.category == "fetish":
-                pw_platform_names = {p["name"] for p in pw_platforms}
-                http_platforms = {r.get("platform") for r in results}
-                unknowns.extend(
-                    {"platform": p["name"], "category": p["cat"], "status": "UNKNOWN"}
-                    for p in pw_platforms 
-                    if p["name"] not in http_platforms and p["name"] not in manual_only
-                )
-                
-            if unknowns:
-                print(f"  → Found {len(unknowns)} UNKNOWN results — running Playwright checks...")
-                unknown_platform_names = {r["platform"] for r in unknowns}
-                unknown_platforms = [p for p in pw_platforms 
-                                   if p["name"] in unknown_platform_names]
-                    
-                if not unknown_platforms:
-                    print("  → No matching platforms found in Playwright config")
-                else:
-                    pw_results = asyncio.run(check_many_pw([name], unknown_platforms, args.pw_delay))
-                        
-                    # Merge results
-                    merged = list(results)  # Start with HTTP results
-                    if name in pw_results:
-                        for pw_r in pw_results[name]:
-                            # Replace UNKNOWN HTTP results with Playwright results
-                            merged = [m for m in merged if m["platform"] != pw_r["platform"]]
-                            merged.append(pw_r)
-                        print(f"  → Resolved {len(unknowns)} unknowns via Playwright")
-                    else:
-                        print(f"  → No Playwright results available")
-                        
-                    results = merged
-                    print(f"  → Final count: {len(results)} platforms checked")
-            else:
-                print(f"  → All {len(results)} results determined via HTTP")
-    
-    # Optionally save report
+            if args.manual_list:
+                print_manual_checklist(results)
+
     if args.report:
-        save_report(args.report)
+        save_report(args.report, all_final or {name: [] for name in args.usernames})
+
+    if args.json:
+        print(json.dumps([{"name": n, "results": r} for n, r in all_final.items()], indent=2))
 
 
 def print_table(name: str, results: list[dict]):
@@ -397,48 +325,52 @@ def print_table(name: str, results: list[dict]):
     print(f"\n{'='*60}")
     print(f"  {name}")
     print(f"{'='*60}")
-    
-    # Column widths
+
     max_platform = max(len(r.get("platform", "")) for r in results) if results else 10
     max_platform = max(max_platform, 10)
-    
-    print(f"{'Platform':<{max_platform}s} {'Status':10s} {'HTTP':5s} {'Title':60s} {'Tier':10s}")
-    print(f"{'-'*max_platform} {'-'*10} {'-'*5} {'-'*60} {'-'*10}")
-    
+
+    print(f"{'Platform':<{max_platform}s} {'Status':10s} {'HTTP':5s} {'Title':50s} {'Tier':10s}")
+    print(f"{'-'*max_platform} {'-'*10} {'-'*5} {'-'*50} {'-'*10}")
+
     for r in results:
         platform = r.get("platform", "")
         status = r.get("status", "?")
         http = str(r.get("http_status", "N/A"))
-        title = r.get("title", "")[:60]
+        title = r.get("title", "")[:48]
         tier = r.get("tier", "http")
         note = r.get("note", "")
-        
+
         display_title = title + (" (" + note + ")" if note else "")
-        
-        print(f"{platform:<{max_platform}s} {status:<10s} {http:<5s} {display_title:<60s} {tier:<10s}")
-    
-    # Summary
+
+        print(f"{platform:<{max_platform}s} {status:<10s} {http:<5s} {display_title:<50s} {tier:<10s}")
+
     counts = {}
     for r in results:
         s = r.get("status", "?")
         counts[s] = counts.get(s, 0) + 1
-    
+
     summary_parts = []
     for s in ["AVAILABLE", "TAKEN", "UNKNOWN", "SKIPPED"]:
         if s in counts:
             summary_parts.append(f"{s}={counts[s]}")
     print(f"\n  Summary: {', '.join(summary_parts)}")
-    
-    # Show available names
+
     available = [r["platform"] for r in results if r.get("status") == "AVAILABLE"]
     if available:
         print(f"\n  AVAILABLE on: {', '.join(available)}")
 
 
-def save_report(filepath: str):
-    """Save results to CSV or JSON file."""
-    # Implementation would collect all results from main() and save
-    print(f"\n  Report saved to: {filepath}")
+def print_manual_checklist(results: list[dict]):
+    """Print the UNKNOWN/SKIPPED platforms as a manual-verification checklist."""
+    manual = manual_checklist(results)
+    if not manual:
+        print("\n  Manual checklist: none — all platforms resolved.")
+        return
+    print("\n  ── MANUAL CHECKLIST (verify by hand) ──")
+    for r in manual:
+        url = r.get("url") or r.get("note") or r.get("title") or ""
+        status = r.get("status", "?")
+        print(f"    [{status:8s}] {r.get('platform', ''):16s} {url[:80]}")
 
 
 if __name__ == "__main__":

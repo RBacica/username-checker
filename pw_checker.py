@@ -2,131 +2,79 @@
 """
 Playwright-based username checker — the "slow but honest" tier.
 Runs after the HTTP checker, targets only UNKNOWN results.
-Uses cached Chromium (ms-playwright) for JS-SPA and auth-walled platforms.
+
+Platform definitions now live in platforms.json (single source of truth).
+Only platforms with a "pw" block are checkable here — each pw block was
+verified live (taken + garbage) before shipping.
 
 Usage:
     python pw_checker.py --username sweetbabe [username2 ...]
-    python pw_checker.py --username sweetbabe --platforms fansly,threads,reddit
+    python pw_checker.py --username sweetbabe --platforms fansly,threads
 
 Output: same status set as HTTP checker (AVAILABLE/TAKEN/UNKNOWN/SKIPPED).
 """
 
 import asyncio
+import glob
 import json
+import os
 import sys
 import argparse
 from pathlib import Path
-from typing import Optional
 
-# ---------------------------------------------------------------------------
-# Platform definitions (sites that Playwright can actually check)
-# ---------------------------------------------------------------------------
-PW_PLATFORMS = [
-    # --- social media (JS-shell sites) ---
-    dict(name="Instagram", url="https://www.instagram.com/{u}/", cat="social",
-         markers_taken=["profile", "followers", "\"username\""],
-         markers_available=["sorry, this page isn't available", "page not found", "content isn't available"]),
-    dict(name="TikTok", url="https://www.tiktok.com/@{u}", cat="social",
-         markers_available=["couldn't find this account"],
-         markers_taken=["@"]),
-    dict(name="X", url="https://x.com/{u}", cat="social",
-         markers_taken=["X"],
-         markers_available=["this account doesn't exist", "this account does not exist"]),
-    dict(name="Reddit", url="https://www.reddit.com/user/{u}/", cat="social",
-         markers_taken=["user"],
-         markers_available=["nobody on reddit goes by that name", "page not found"]),
-    dict(name="Twitch", url="https://www.twitch.tv/{u}", cat="social",
-         markers_taken=["- Twitch", "Twitch"],
-         markers_available=["not found", "channel is unavailable"]),
-    dict(name="Threads", url="https://www.threads.net/@{u}", cat="social",
-         markers_taken=["• Threads, say more", "Threads"],
-         markers_available=["this content isn't available", "this page doesn't exist"]),
-    dict(name="Pinterest", url="https://www.pinterest.com/{u}/", cat="social",
-         markers_taken=["Profile | Pinterest", "- Pinterest"],
-         markers_available=["page not found"]),
-    dict(name="BlueSky", url="https://bsky.app/profile/{u}.bsky.social", cat="social",
-         markers_taken=["on bluesky"],
-         markers_available=["profile not found", "does not exist"]),
-    dict(name="Mastodon", url="https://mastodon.social/@{u}", cat="social",
-         markers_taken=["@mastodon.social", "mastodon"],
-         markers_available=["page you are looking for isn't here", "no profiles found"]),
-    dict(name="Tumblr", url="https://{u}.tumblr.com/", cat="social",
-         markers_taken=["@{u}", "posts", "followers"],
-         markers_available=["there's nothing here", "page not found"]),
-    dict(name="YouTube", url="https://www.youtube.com/@{u}", cat="social",
-         markers_taken=["youtube.com/@{u}"],
-         markers_available=["this channel does not exist"]),
-    dict(name="Snapchat", url="https://www.snapchat.com/add/{u}", cat="social",
-         markers_taken=["chat", "snap", "story"],
-         markers_available=["page not found", "not found"]),
-    dict(name="Facebook", url="https://www.facebook.com/{u}", cat="social",
-         markers_taken=["Facebook"],
-         markers_available=["this content isn't available", "the link you followed may be broken"]),
+STATUS = {"AVAILABLE", "TAKEN", "UNKNOWN", "SKIPPED"}
 
-    # --- premium (auth-walled / JS-shell) ---
-    dict(name="OnlyFans", url="https://onlyfans.com/{u}", cat="premium",
-         markers_taken=["@{u}", "onlyfans", "posts", "photos"],
-         markers_available=["page not found", "sorry, the page you requested was not found"]),
-    dict(name="Fansly", url="https://fansly.com/{u}", cat="premium",
-         markers_taken=["followers", "Posts", "Media"],
-         markers_available=["does not exist"]),
-    dict(name="LoyalFans", url="https://loyalfans.com/{u}", cat="premium",
-         markers_taken=["@{u}", "loyalfans", "posts"],
-         markers_available=["page not found"]),
-    dict(name="JustFor.Fans", url="https://justfor.fans/{u}", cat="premium",
-         markers_taken=["@{u}", "justfor"],
-         markers_available=["page not found", "does not exist"]),
-    dict(name="Fanvue", url="https://fanvue.com/{u}", cat="premium",
-         markers_taken=["fanvue.com/@{u}", "followers"],
-         markers_available=["page not found", "doesn't exist"]),
-    dict(name="SubscribeStar", url="https://www.subscribestar.com/{u}", cat="premium",
-         markers_taken=["SubscribeStar", "posts"],
-         markers_available=["page not found", "does not exist"]),
-    dict(name="Patreon", url="https://www.patreon.com/{u}", cat="premium",
-         markers_taken=["patreon.com/@{u}", "posts"],
-         markers_available=["page not found", "this page could not be found"]),
 
-    # --- fetish / non-nude dedicated ---
-    dict(name="DeviantArt", url="https://www.deviantart.com/{u}", cat="fetish",
-         markers_taken=["DeviantArt", "posts", "follower"],
-         markers_available=["not found", "404"]),
-    dict(name="Gumroad", url="https://gumroad.com/{u}", cat="fetish",
-         markers_taken=["gumroad", "products", "followers"],
-         markers_available=["page not found", "doesn't exist"]),
-    dict(name="Clips4Sale", url="https://www.clips4sale.com/studio/{u}", cat="fetish",
-         markers_taken=["clips4sale", "studio"],
-         markers_available=["sorry"]),
-    dict(name="iWantClips", url="https://iwantclips.com/clips/{u}", cat="fetish",
-         markers_taken=["IWantClips", "clips"],
-         markers_available=["not found", "page not found"]),
-    dict(name="FanCentro", url="https://fancentro.com/{u}", cat="fetish",
-         markers_taken=["fancentro", "photos", "posts"],
-         markers_available=["page not found", "not found"]),
-    dict(name="AllThingsWorn", url="https://www.allthingsworn.com/seller/{u}", cat="fetish",
-         markers_taken=["AllThingsWorn", "seller"],
-         markers_available=["page not found", "not found"]),
-    dict(name="Streamate", url="https://streamate.com/{u}", cat="fetish",
-         markers_taken=["Streamate", "stream"],
-         markers_available=["page not found"]),
-    dict(name="FetLife", url="https://fetlife.com/users/{u}", cat="fetish",
-         markers_taken=["members", "photos", "check-ins", "groups"],
-         markers_available=["not found", "does not exist"],
-         # Note: Cloudflare-protected; may return UNKNOWN even if taken. Manual check recommended.
-         notes="Cloudflare-protected; check with caution"),
-]
+def load_pw_platforms() -> list[dict]:
+    """Load platforms that have a Playwright-verified 'pw' block."""
+    # platforms.json: next to this script first, then CWD (mirrors Rust exe logic)
+    here = Path(__file__).resolve().parent
+    candidates = [here / "platforms.json", Path.cwd() / "platforms.json"]
+    for path in candidates:
+        if path.exists():
+            data = json.loads(path.read_text())
+            out = []
+            for p in data:
+                pw = p.get("pw")
+                if not pw:
+                    continue
+                out.append({
+                    "name": p["name"],
+                    "category": p.get("category", ""),
+                    "url": pw.get("url_override", p.get("url", "")),
+                    "markers_taken": pw.get("markers_taken", []),
+                    "markers_available": pw.get("markers_available", []),
+                    "title_taken": pw.get("title_taken", []),
+                    "title_available": pw.get("title_available", []),
+                    "empty_title_available": pw.get("empty_title_available", False),
+                    "notes": p.get("notes", ""),
+                })
+            if out:
+                return out
+    raise SystemExit("error: platforms.json not found next to pw_checker.py or in CWD")
 
-# ---------------------------------------------------------------------------
-# Check logic
-# ---------------------------------------------------------------------------
+
+def find_chromium() -> str:
+    """Locate the ms-playwright cached Chromium (auto-detect, no hardcoded version)."""
+    env = os.environ.get("CHROMIUM_PATH")
+    if env and Path(env).exists():
+        return env
+    hits = sorted(glob.glob(os.path.expanduser("~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome")))
+    if hits:
+        return hits[-1]  # newest
+    raise SystemExit(
+        "error: no cached Chromium found. Set CHROMIUM_PATH or run "
+        "`python -m playwright install chromium`."
+    )
+
 
 async def check_pw(platform: dict, username: str, timeout_ms: int = 15000) -> dict:
     """Single Playwright check. Returns status + metadata."""
-    url = platform["url"].replace("{u}", username)
+    url = platform["url"].replace("{username}", username)
     try:
         from playwright.async_api import async_playwright
 
-        # Use cached Chromium from ms-playwright
-        pw_path = "/home/russell/.cache/ms-playwright/chromium-1223/chrome-linux64/chrome"
+        pw_path = find_chromium()
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(
                 headless=True, executable_path=pw_path
@@ -140,40 +88,20 @@ async def check_pw(platform: dict, username: str, timeout_ms: int = 15000) -> di
                 resp = await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
                 http_status = resp.status if resp else 0
                 title = await page.title()
-                await page.wait_for_timeout(2000)  # let SPA hydrate
+                await page.wait_for_timeout(2500)  # let SPA hydrate
                 body_text = await page.evaluate("() => document.body ? document.body.innerText.slice(0, 5000) : ''")
 
-                taken_markers = platform.get("markers_taken", [])
-                avail_markers = platform.get("markers_available", [])
-
-                # Check body text for markers (case-insensitive)
-                body_lower = body_text.lower()
-                title_lower = title.lower()
-
-                # Body markers win (most reliable)
-                if any(m.lower() in body_lower for m in avail_markers):
-                    status = "AVAILABLE"
-                elif any(m.lower() in body_lower for m in taken_markers):
-                    status = "TAKEN"
-                # Title markers second
-                elif any(m.lower() in title_lower for m in avail_markers):
-                    status = "AVAILABLE"
-                elif any(m.lower() in title_lower for m in taken_markers):
-                    status = "TAKEN"
-                # HTTP status as tiebreak
-                elif http_status == 404:
-                    status = "AVAILABLE"
-                else:
-                    status = "UNKNOWN"
+                status = classify_pw(platform, http_status, title, body_text)
 
                 await browser.close()
                 return {
                     "platform": platform["name"],
-                    "category": platform["cat"],
+                    "category": platform["cat"] if "cat" in platform else platform["category"],
                     "status": status,
                     "http_status": http_status,
                     "title": title[:100],
-                    "body_preview": body_text[:200].replace("\n", " "),
+                    "note": platform.get("notes", ""),
+                    "tier": "playwright",
                 }
 
             except Exception as e:
@@ -183,22 +111,54 @@ async def check_pw(platform: dict, username: str, timeout_ms: int = 15000) -> di
                     pass
                 return {
                     "platform": platform["name"],
-                    "category": platform["cat"],
+                    "category": platform["category"],
                     "status": "UNKNOWN",
                     "http_status": None,
                     "title": f"ERROR: {e}",
-                    "body_preview": "",
+                    "note": platform.get("notes", ""),
+                    "tier": "playwright",
                 }
 
     except ImportError:
         return {
             "platform": platform["name"],
-            "category": platform["cat"],
+            "category": platform["category"],
             "status": "UNKNOWN",
             "http_status": None,
             "title": "playwright not installed",
-            "body_preview": "",
+            "note": "",
+            "tier": "playwright",
         }
+
+
+def classify_pw(platform: dict, http_status: int, title: str, body_text: str) -> str:
+    """Classify a hydrated page. Body markers first, then title markers,
+    then the verified per-platform fallbacks."""
+    body_lower = body_text.lower()
+    title_lower = title.lower()
+
+    taken = platform.get("markers_taken", [])
+    avail = platform.get("markers_available", [])
+    title_taken = platform.get("title_taken", [])
+    title_avail = platform.get("title_available", [])
+
+    # Body markers (most reliable — hydrated innerText)
+    if any(m.lower() in body_lower for m in avail):
+        return "AVAILABLE"
+    if any(m.lower() in body_lower for m in taken):
+        return "TAKEN"
+    # Title markers second
+    if any(m.lower() in title_lower for m in title_avail):
+        return "AVAILABLE"
+    if any(m.lower() in title_lower for m in title_taken):
+        return "TAKEN"
+    # Empty title = missing (verified for Pinterest)
+    if platform.get("empty_title_available") and not title.strip():
+        return "AVAILABLE"
+    # HTTP status tiebreak
+    if http_status == 404:
+        return "AVAILABLE"
+    return "UNKNOWN"
 
 
 async def check_many(usernames: list[str], platforms: list[dict], delay_ms: int = 3000):
@@ -226,7 +186,6 @@ def print_results(results: dict[str, list[dict]]):
         for r in res_list:
             print(f"{r['platform']:14s} {r['status']:10s} {str(r.get('http_status','')):5s} {r['title'][:50]}")
 
-        # Summary
         counts = {}
         for r in res_list:
             counts[r["status"]] = counts.get(r["status"], 0) + 1
@@ -240,20 +199,20 @@ def print_results(results: dict[str, list[dict]]):
 async def main():
     parser = argparse.ArgumentParser(description="Playwright username checker (slow but honest)")
     parser.add_argument("usernames", nargs="+", help="Usernames to check")
-    parser.add_argument("--platforms", default=None, help="Comma-separated platform names to check (default: all)")
+    parser.add_argument("--platforms", default=None, help="Comma-separated platform names to check (default: all with pw blocks)")
     parser.add_argument("--delay", type=int, default=3000, help="Delay between checks in ms (default: 3000)")
     parser.add_argument("--json", action="store_true", help="JSON output")
     args = parser.parse_args()
 
-    # Load all platform definitions
-    platforms = PW_PLATFORMS
+    platforms = load_pw_platforms()
     if args.platforms:
         wanted = set(args.platforms.split(","))
         platforms = [p for p in platforms if p["name"] in wanted]
         if not platforms:
-            print("Error: no matching platforms")
+            print("Error: no matching platforms with pw blocks")
             sys.exit(1)
 
+    print(f"note: {len(platforms)} Playwright-verified platforms loaded from platforms.json")
     results = await check_many(args.usernames, platforms, args.delay)
 
     if args.json:

@@ -55,7 +55,11 @@
     "available_markers": ["page not found", "this page doesn't exist"],
     "taken_markers": [],
     "default_taken_on_200": false,
-    "notes": "JS shell; often UNKNOWN. Verify manually"
+    "pw": {
+      "title_taken": ["threads, say more"],
+      "title_available": ["threads • log in"]
+    },
+    "notes": "JS shell to bots -> HTTP UNKNOWN; Playwright resolves via title: 'Name (@name) • Threads, say more' = taken, 'Threads • Log in' = missing (verified live 2026-08-10)"
   },
   {
     "name": "BlueSky",
@@ -79,7 +83,11 @@
     "url": "https://www.pinterest.com/{username}/",
     "taken_markers": ["profile | pinterest"],
     "default_taken_on_200": false,
-    "notes": "Title 'X - Profile | Pinterest' = taken; shell otherwise"
+    "pw": {
+      "title_taken": ["profile | pinterest"],
+      "empty_title_available": true
+    },
+    "notes": "JS shell to bots -> HTTP UNKNOWN; Playwright: taken title 'Name (handle) – Profile | Pinterest', missing = empty title (verified live 2026-08-10)"
   },
   {
     "name": "Tumblr",
@@ -135,7 +143,12 @@
     "url": "https://apiv3.fansly.com/api/v1/account?usernames={username}",
     "json_available": { "path": "response", "empty_array": true },
     "json_taken": { "path": "response", "nonempty": true },
-    "notes": "API: response [] = available, populated = taken. Login-wall-free. Verified live 2026-08-10."
+    "pw": {
+      "title_taken": ["fansly - @"],
+      "markers_available": ["this profile or page does not exist"],
+      "markers_taken": ["followers"]
+    },
+    "notes": "API: response [] = available, populated = taken (primary). PW block = fallback if API changes. Verified live 2026-08-10."
   },
   {
     "name": "LoyalFans",
