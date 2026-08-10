@@ -23,7 +23,30 @@ cargo build --release
 
 # Faster (rate-limit risk on IG/TikTok)
 ./target/release/username-checker --parallel 4 --delay-ms 500 sweetbabe
+
+# Only fetish/non-nude sites
+./target/release/username-checker --category fetish sweetbabe
+
+# Thorough check — HTTP fast tier + Playwright JS-rendered tier
+python3 checker.py --tier both sweetbabe
 ```
+
+## Stage name generator
+
+Generate candidates from niche + vibe, then auto-check availability:
+
+```bash
+python3 namegen.py --niche femdom --vibe dark            # niche + vibe
+python3 namegen.py --niche feet --vibe cute --style alliterative
+python3 namegen.py --roots rose,candy --style compound  # custom roots
+python3 namegen.py --check --niche asmr --vibe soft     # generate + auto-check domains
+```
+
+Niches: `nonnude, fetish, femdom, feet, dance, fitness, cosplay, asmr, gaming, milf, alt`
+Vibes: `cute, dark, elegant, bratty, soft, dominant, athletic, whimsical`
+Styles: `adjective_noun, compound, alliterative, suffix, single`
+
+Requires `pip install playwright` + `python -m playwright install chromium` for the Playwright tier (uses the cached Chromium at `~/.cache/ms-playwright/`).
 
 ## Status semantics
 
