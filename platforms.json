@@ -272,5 +272,59 @@
     "url": "https://streamate.com/{username}",
     "default_taken_on_200": true,
     "notes": "404 = available, 200 = taken"
+  },
+  {
+    "name": "FeetFinder",
+    "category": "fetish",
+    "checkable": false,
+    "notes": "App-based (app.feetfinder.com); no stable public username URL — manual check"
+  },
+  {
+    "name": "Feetify",
+    "category": "fetish",
+    "checkable": false,
+    "notes": "Unreachable from this network; manual check"
+  },
+  {
+    "name": "Truliki.de",
+    "category": "fetish",
+    "checkable": false,
+    "notes": "404 for all names tested — no stable username URL; manual check"
+  },
+  {
+    "name": "HushLink",
+    "category": "fetish",
+    "checkable": false,
+    "notes": "404 for all names tested — no stable username URL; manual check"
+  },
+  {
+    "name": "AdmireMe.vip",
+    "category": "premium",
+    "checkable": false,
+    "notes": "ID-based profile URLs; manual check"
+  },
+  {
+    "name": "Passes",
+    "category": "premium",
+    "checkable": false,
+    "notes": "JS shell returns 200 for any name; manual check"
+  },
+  {
+    "name": "Exclu.at",
+    "category": "premium",
+    "checkable": false,
+    "notes": "JS shell returns 200 for any name; manual check"
+  },
+  {
+    "name": "Vylit",
+    "category": "premium",
+    "checkable": false,
+    "notes": "JS shell returns 200 for any name; manual check"
+  },
+  {
+    "name": "PocketStars",
+    "category": "premium",
+    "checkable": false,
+    "notes": "Payout complaints reported; low priority — manual check"
   }
 ]

@@ -14,6 +14,8 @@ Usage:
 
 Then pipe winners into the username checker:
     ./target/release/username-checker <name>
+
+Windows: copies username-checker.exe to same folder as namegen.py
 """
 
 import argparse
